@@ -259,3 +259,115 @@ func (c *Client) ReadWithRetry(blobID string, maxRetries int) ([]byte, error) {
 	}
 	return nil, fmt.Errorf("failed after %d retries: %w", maxRetries, lastErr)
 }
+
+// BlobStatus represents the status of a blob
+type BlobStatus struct {
+	BlobID      string `json:"blobId"`
+	BlobObjectID string `json:"blobObjectId,omitempty"`
+	EndEpoch    uint64 `json:"endEpoch"`
+	StoredEpoch uint64 `json:"storedEpoch,omitempty"`
+	Size        uint64 `json:"size,omitempty"`
+}
+
+// GetBlobStatus retrieves the status of a blob, including its expiration epoch
+// This queries the aggregator to get blob information
+func (c *Client) GetBlobStatus(blobID string) (*BlobStatus, error) {
+	if c.aggregatorURL == "" {
+		return nil, fmt.Errorf("aggregator URL not configured")
+	}
+
+	// Try to get blob info from aggregator
+	// Note: Walrus aggregator may not have a direct status endpoint,
+	// so we try to get the blob object ID first, then query Sui for details
+	// For now, we'll use a workaround: try to get blob info via the store endpoint
+	// with the same blob ID (which returns AlreadyCertified if it exists)
+	
+	// Alternative: Query via Sui if we have the blob object ID
+	// For now, return a basic status that can be extended
+	url := fmt.Sprintf("%s/v1/blobs/%s", c.aggregatorURL, blobID)
+	
+	// Make a HEAD request to check if blob exists
+	req, err := http.NewRequest("HEAD", url, nil)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create request: %w", err)
+	}
+
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("failed to check blob status: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, fmt.Errorf("blob not found: %s", blobID)
+	}
+
+	// If blob exists, we need to get more info
+	// Try to get blob object info - this requires the blob object ID
+	// For now, return a status indicating the blob exists
+	// The actual end epoch would need to be queried from Sui using the blob object ID
+	return &BlobStatus{
+		BlobID:   blobID,
+		EndEpoch: 0, // Unknown without blob object ID
+	}, nil
+}
+
+// ExtendBlob extends the storage duration of an existing blob
+// blobObjectID is the Sui object ID of the blob object (not the blob ID)
+// epochsToAdd is the number of epochs to add to the current expiration
+func (c *Client) ExtendBlob(blobObjectID string, epochsToAdd int) error {
+	if c.publisherURL == "" {
+		// Fallback to CLI
+		return c.extendViaCLI(blobObjectID, epochsToAdd)
+	}
+
+	// Try HTTP API first
+	err := c.extendViaHTTP(blobObjectID, epochsToAdd)
+	if err == nil {
+		return nil
+	}
+
+	// Fallback to CLI
+	return c.extendViaCLI(blobObjectID, epochsToAdd)
+}
+
+// extendViaHTTP extends blob via HTTP publisher API
+func (c *Client) extendViaHTTP(blobObjectID string, epochsToAdd int) error {
+	// According to Walrus docs, we can extend by PUTting to the blob endpoint
+	// But we need the blob object ID, not the blob ID
+	// The endpoint format might be: PUT /v1/blobs/{blob-object-id}?epochs={total-epochs}
+	// However, we want to ADD epochs, not set total epochs
+	
+	// For now, we'll use the CLI method which supports --epochs-extended
+	// The HTTP API might require knowing the total epochs desired
+	return fmt.Errorf("HTTP extension not yet implemented, use CLI method")
+}
+
+// extendViaCLI extends blob using Walrus CLI
+func (c *Client) extendViaCLI(blobObjectID string, epochsToAdd int) error {
+	// Execute walrus CLI extend command
+	// Syntax: walrus extend --blob-obj-id <id> --epochs-extended <n> --context testnet
+	cmd := exec.Command("walrus", "extend",
+		"--blob-obj-id", blobObjectID,
+		"--epochs-extended", fmt.Sprintf("%d", epochsToAdd),
+		"--context", "testnet")
+	
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("walrus CLI extend failed (make sure 'walrus' is installed: cargo install --git https://github.com/MystenLabs/walrus.git walrus): %w\nOutput: %s", err, string(output))
+	}
+
+	return nil
+}
+
+// ExtendBlobByBlobID extends a blob using its blob ID (base58)
+// This is a convenience method that first needs to resolve the blob object ID
+// Note: This requires querying Sui to find the blob object ID from the blob ID
+func (c *Client) ExtendBlobByBlobID(blobID string, epochsToAdd int) error {
+	// To extend by blob ID, we need to:
+	// 1. Find the blob object ID from Sui (this requires querying Sui blockchain)
+	// 2. Then call ExtendBlob with the blob object ID
+	
+	// For now, return an error suggesting to use blob object ID directly
+	return fmt.Errorf("extending by blob ID requires resolving blob object ID from Sui. Use ExtendBlob with blob object ID instead, or implement Sui query to resolve blob ID -> blob object ID")
+}

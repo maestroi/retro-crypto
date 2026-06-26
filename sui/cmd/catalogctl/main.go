@@ -407,6 +407,146 @@ func runDownloadBlob(cmd *cobra.Command, args []string) error {
 }
 
 // ============================================================================
+// check-blob command
+// ============================================================================
+
+var checkBlobCmd = &cobra.Command{
+	Use:   "check-blob",
+	Short: "Check blob expiration status",
+	Long: `Checks the expiration status of a Walrus blob by querying its end epoch
+and comparing it to the current Sui epoch.`,
+	RunE: runCheckBlob,
+}
+
+var (
+	checkBlobID string
+)
+
+func init() {
+	checkBlobCmd.Flags().StringVar(&checkBlobID, "blob-id", "", "Walrus blob ID (base58) to check (required)")
+	checkBlobCmd.MarkFlagRequired("blob-id")
+	rootCmd.AddCommand(checkBlobCmd)
+}
+
+func runCheckBlob(cmd *cobra.Command, args []string) error {
+	walrusClient := walrus.NewClient(cfg.WalrusAggregatorURL, cfg.WalrusPublisherURL)
+	suiClient := sui.NewClient(cfg.SuiRPCURL)
+
+	fmt.Printf("Checking blob status: %s\n", checkBlobID)
+	fmt.Println()
+
+	// Get current epoch
+	currentEpoch, err := suiClient.GetCurrentEpoch()
+	if err != nil {
+		return fmt.Errorf("failed to get current epoch: %w", err)
+	}
+	fmt.Printf("Current Sui epoch: %d\n", currentEpoch)
+
+	// Check if blob exists
+	status, err := walrusClient.GetBlobStatus(checkBlobID)
+	if err != nil {
+		return fmt.Errorf("failed to get blob status: %w", err)
+	}
+
+	fmt.Printf("Blob ID: %s\n", status.BlobID)
+	
+	if status.EndEpoch == 0 {
+		fmt.Println("⚠️  Warning: Could not determine end epoch from blob ID alone.")
+		fmt.Println("   To get full expiration info, you need the blob object ID.")
+		fmt.Println("   The blob exists, but expiration cannot be determined without querying Sui.")
+		fmt.Println()
+		fmt.Println("   To extend this blob, you'll need:")
+		fmt.Println("   1. The blob object ID (Sui object ID of the blob object)")
+		fmt.Println("   2. Use: catalogctl extend-blob --blob-obj-id <id> --epochs <n>")
+		return nil
+	}
+
+	fmt.Printf("End epoch: %d\n", status.EndEpoch)
+	
+	epochsRemaining := int64(status.EndEpoch) - int64(currentEpoch)
+	
+	if epochsRemaining <= 0 {
+		fmt.Printf("❌ EXPIRED: Blob expired %d epoch(s) ago\n", -epochsRemaining)
+		fmt.Println("   Action required: Extend the blob immediately!")
+	} else if epochsRemaining <= 5 {
+		fmt.Printf("⚠️  WARNING: Blob expires in %d epoch(s)\n", epochsRemaining)
+		fmt.Println("   Recommendation: Extend the blob soon")
+	} else {
+		fmt.Printf("✓ OK: Blob expires in %d epoch(s)\n", epochsRemaining)
+	}
+
+	// Estimate time remaining (rough estimate: ~1 day per epoch on testnet)
+	// Note: This is approximate and varies by network
+	daysRemaining := float64(epochsRemaining) * 1.0
+	if daysRemaining > 0 {
+		fmt.Printf("   Estimated time remaining: ~%.1f days\n", daysRemaining)
+	}
+
+	return nil
+}
+
+// ============================================================================
+// extend-blob command
+// ============================================================================
+
+var extendBlobCmd = &cobra.Command{
+	Use:   "extend-blob",
+	Short: "Extend blob storage expiration",
+	Long: `Extends the storage duration of a Walrus blob by adding epochs.
+Requires the blob object ID (Sui object ID), not the blob ID.
+
+To find the blob object ID:
+  1. Query the Sui blockchain for blob objects
+  2. Or check the StoreResponse when the blob was first uploaded
+
+Example:
+  catalogctl extend-blob --blob-obj-id 0x123... --epochs 10`,
+	RunE: runExtendBlob,
+}
+
+var (
+	extendBlobObjectID string
+	extendEpochs       int
+)
+
+func init() {
+	extendBlobCmd.Flags().StringVar(&extendBlobObjectID, "blob-obj-id", "", "Sui blob object ID (required)")
+	extendBlobCmd.Flags().IntVar(&extendEpochs, "epochs", 10, "Number of epochs to add")
+	extendBlobCmd.MarkFlagRequired("blob-obj-id")
+	rootCmd.AddCommand(extendBlobCmd)
+}
+
+func runExtendBlob(cmd *cobra.Command, args []string) error {
+	walrusClient := walrus.NewClient(cfg.WalrusAggregatorURL, cfg.WalrusPublisherURL)
+	suiClient := sui.NewClient(cfg.SuiRPCURL)
+
+	fmt.Printf("Extending blob: %s\n", extendBlobObjectID)
+	fmt.Printf("Adding %d epochs...\n", extendEpochs)
+	fmt.Println()
+
+	// Get current epoch for reference
+	currentEpoch, err := suiClient.GetCurrentEpoch()
+	if err != nil {
+		fmt.Printf("⚠️  Warning: Could not get current epoch: %v\n", err)
+	} else {
+		fmt.Printf("Current epoch: %d\n", currentEpoch)
+	}
+
+	// Extend the blob
+	err = walrusClient.ExtendBlob(extendBlobObjectID, extendEpochs)
+	if err != nil {
+		return fmt.Errorf("failed to extend blob: %w", err)
+	}
+
+	fmt.Printf("✓ Successfully extended blob by %d epochs\n", extendEpochs)
+	fmt.Println()
+	fmt.Println("Note: The extension may take a few moments to propagate.")
+	fmt.Println("      Use 'check-blob' to verify the new expiration.")
+
+	return nil
+}
+
+// ============================================================================
 // create-catalog command (executes transaction)
 // ============================================================================
 

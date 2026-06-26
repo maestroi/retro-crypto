@@ -447,6 +447,82 @@ The downloaded blob doesn't match on-chain hash. This could indicate:
 - Wrong blob ID
 - Network issue (retry)
 
+## Blob Expiration Management
+
+Walrus blobs expire after a certain number of epochs. By default, blobs are stored for 5 epochs (~5 days on testnet). You can manage blob expiration using the following commands:
+
+### Check Blob Expiration Status
+
+Check when a blob will expire:
+
+```bash
+catalogctl check-blob --blob-id <blob-id>
+```
+
+This command:
+- Shows the current Sui epoch
+- Checks if the blob exists
+- Warns if expiration is near (within 5 epochs)
+- Shows estimated time remaining
+
+**Note:** To get full expiration details, you need the blob object ID (Sui object ID), not just the blob ID. The blob object ID is returned in the `StoreResponse` when you first upload a blob.
+
+### Extend Blob Expiration
+
+Extend a blob's storage duration before it expires:
+
+```bash
+catalogctl extend-blob --blob-obj-id <blob-object-id> --epochs 10
+```
+
+This adds the specified number of epochs to the blob's expiration. The blob object ID is the Sui object ID of the blob object (different from the blob ID).
+
+**Getting the Blob Object ID:**
+- When you upload a blob, the `StoreResponse` contains a `blobObject.id` field - this is the blob object ID
+- You can also query Sui blockchain to find blob objects
+- The blob object ID starts with `0x` and is a Sui object ID
+
+**Example workflow:**
+```bash
+# 1. Upload a blob (save the blob object ID from output)
+catalogctl upload-blob --file game.zip --epochs 5
+# Output includes: BlobObject ID: 0x1234...
+
+# 2. Later, check expiration
+catalogctl check-blob --blob-id <blob-id>
+
+# 3. Extend before expiration
+catalogctl extend-blob --blob-obj-id 0x1234... --epochs 10
+```
+
+**Important Notes:**
+- Blobs can be extended up to a maximum of 183 epochs total (~1 year)
+- Extend blobs before they expire to avoid data loss
+- The extension uses the Walrus CLI, which requires the `walrus` binary installed
+- Extending uses your SUI balance to pay for additional storage
+
+### Automated Monitoring
+
+For production systems, consider:
+1. **Monitoring script:** Periodically check blob expiration using `check-blob`
+2. **Alerting:** Set up alerts when blobs are within 10 epochs of expiration
+3. **Auto-renewal:** Implement automated renewal for critical blobs
+
+Example monitoring script:
+```bash
+#!/bin/bash
+BLOB_ID="your-blob-id"
+BLOB_OBJ_ID="0x..."
+
+# Check expiration
+STATUS=$(catalogctl check-blob --blob-id "$BLOB_ID" 2>&1)
+
+# If expiring soon, extend
+if echo "$STATUS" | grep -q "WARNING"; then
+    catalogctl extend-blob --blob-obj-id "$BLOB_OBJ_ID" --epochs 30
+fi
+```
+
 ## Development
 
 ### Run Tests

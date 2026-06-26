@@ -239,3 +239,39 @@ func BytesArrayToHex(arr interface{}) string {
 	}
 	return fmt.Sprintf("%x", result)
 }
+
+// EpochInfo represents epoch information from Sui
+type EpochInfo struct {
+	Epoch             string `json:"epoch"`
+	Validators        []interface{} `json:"validators"`
+	EpochTotalTransactions string `json:"epochTotalTransactions,omitempty"`
+	FirstCheckpointID string `json:"firstCheckpointId,omitempty"`
+	EpochStartTimestamp string `json:"epochStartTimestamp,omitempty"`
+}
+
+// GetCurrentEpoch gets the current epoch number from Sui
+func (c *Client) GetCurrentEpoch() (uint64, error) {
+	result, err := c.call("sui_getCurrentEpoch", []interface{}{})
+	if err != nil {
+		return 0, err
+	}
+
+	// The result should be a string representation of the epoch number
+	var epochStr string
+	if err := json.Unmarshal(result, &epochStr); err != nil {
+		// Try as number
+		var epochNum float64
+		if err2 := json.Unmarshal(result, &epochNum); err2 != nil {
+			return 0, fmt.Errorf("failed to unmarshal epoch: %w", err)
+		}
+		return uint64(epochNum), nil
+	}
+
+	// Parse string to uint64
+	var epoch uint64
+	if _, err := fmt.Sscanf(epochStr, "%d", &epoch); err != nil {
+		return 0, fmt.Errorf("failed to parse epoch string %s: %w", epochStr, err)
+	}
+
+	return epoch, nil
+}
